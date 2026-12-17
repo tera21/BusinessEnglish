@@ -87,11 +87,13 @@
             <h3 class="text-xl font-bold text-gray-900 mb-4">설정 및 연동</h3>
             <div class="bg-blue-50 text-blue-800 text-sm p-4 rounded-xl mb-4 leading-relaxed border border-blue-100">
                 <p class="font-bold mb-1">ℹ️ 구글 시트 연동 안내</p>
-                A열: 단어, B열: 뜻, C열: 난이도(숫자)<br>
-                단어 개수와 문제 개수가 1:1이며, 난이도가 높은 단어가 먼저 출제됩니다.
+                A열: 단어, B열: 뜻, C열: 난이도(Difficulty), D열: 맞춘횟수<br>
+                맞춘횟수가 3의 배수가 되면 난이도가 1 낮아지며, 0이 된 단어는 출제되지 않습니다.
             </div>
-            <label class="block text-sm font-bold text-gray-700 mb-2">구글 시트 CSV 링크</label>
-            <input type="text" id="sheetUrlInput" class="w-full bg-gray-50 border border-gray-300 rounded-xl px-4 py-3 text-sm mb-6 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100" placeholder="https://docs.google.com/spreadsheets/d/..../pub?output=csv">
+            <label class="block text-sm font-bold text-gray-700 mb-1">구글 시트 CSV 링크 (읽기용)</label>
+            <input type="text" id="sheetUrlInput" class="w-full bg-gray-50 border border-gray-300 rounded-xl px-4 py-3 text-sm mb-4 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100" placeholder="https://docs.google.com/spreadsheets/d/..../pub?output=csv">
+            <label class="block text-sm font-bold text-gray-700 mb-1">Apps Script 웹 앱 URL (실시간 기록용)</label>
+            <input type="text" id="scriptUrlInput" class="w-full bg-gray-50 border border-gray-300 rounded-xl px-4 py-3 text-sm mb-6 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100" placeholder="https://script.google.com/macros/s/.../exec">
             <div class="flex gap-2">
                 <button onclick="closeSettings()" class="flex-1 py-3 bg-gray-100 text-gray-700 font-bold rounded-xl">취소</button>
                 <button onclick="saveSettings()" class="flex-1 py-3 bg-emerald-600 text-white font-bold rounded-xl">저장 및 연동</button>
@@ -144,10 +146,13 @@
 
                 const w = row[0] || '';
                 const m = row[1] || '';
-                let diff = Number(row[2]) || 1; 
+                // C열(Difficulty): 빈칸이면 기본 1, 숫자가 있으면 해당 값 사용 (0이면 출제 제외)
+                const diff = (row[2] !== undefined && row[2] !== '') ? Number(row[2]) : 1;
+                // D열(맞춘횟수): 빈칸이면 0
+                const correctCount = Number(row[3]) || 0;
 
-                if (w) {
-                    result.push({ word: w, meaning: m, difficulty: diff });
+                if (w && diff > 0) {
+                    result.push({ word: w, meaning: m, difficulty: diff, correctCount: correctCount });
                 }
             }
             return result;
@@ -181,11 +186,35 @@
                     updateUI();
                     setStatus('정상 연동됨', 'text-emerald-600');
                 } else {
-                    throw new Error('데이터가 비어있습니다.');
+                    setStatus('출제할 단어 없음 (모두 Difficulty 0)', 'text-amber-600');
+                    document.getElementById('progressText').innerText = '0 / 0';
+                    document.getElementById('meaningText').innerText = '완료!';
+                    document.getElementById('wordText').innerText = 'Great Job!';
                 }
             } catch (error) {
                 console.error('Fetch Error:', error);
                 setStatus('연동 오류', 'text-red-500');
+            }
+        }
+
+        // 구글 시트 실시간 기록 (Apps Script POST 요청)
+        async function syncWordToSheet(wordObj) {
+            const scriptUrl = localStorage.getItem('sheetScriptUrl');
+            if (!scriptUrl) return; // Apps Script URL이 없으면 전송 생략
+
+            try {
+                await fetch(scriptUrl, {
+                    method: 'POST',
+                    mode: 'no-cors', // 모바일 Safari 등 CORS 차단 우회
+                    headers: { 'Content-Type': 'text/plain' },
+                    body: JSON.stringify({
+                        word: wordObj.word,
+                        difficulty: wordObj.difficulty,
+                        correctCount: wordObj.correctCount
+                    })
+                });
+            } catch (error) {
+                console.error('Sheet Sync Error:', error);
             }
         }
 
@@ -216,13 +245,36 @@
         }
 
         function nextWord(isKnown) {
-            if (isProcessing) return;
+            if (isProcessing || words.length === 0) return;
 
             const container = document.querySelector('.card-container');
             isProcessing = true;
 
             let currentWordObj = words[currentIndex];
             if (isKnown) {
+                // 맞춘횟수 1 증가
+                currentWordObj.correctCount = (currentWordObj.correctCount || 0) + 1;
+
+                // 맞춘횟수가 3의 배수가 될 때마다 difficulty 1 감소 (최소 0)
+                if (currentWordObj.correctCount % 3 === 0) {
+                    currentWordObj.difficulty = Math.max(0, currentWordObj.difficulty - 1);
+                }
+
+                // 구글 시트 실시간 기록
+                syncWordToSheet(currentWordObj);
+
+                // masterOriginalData 동기화 (difficulty가 0이면 이후 전체 재시작 시에도 제외)
+                if (currentWordObj.difficulty <= 0) {
+                    masterOriginalData = masterOriginalData.filter(item => item.word !== currentWordObj.word);
+                } else {
+                    const target = masterOriginalData.find(item => item.word === currentWordObj.word);
+                    if (target) {
+                        target.correctCount = currentWordObj.correctCount;
+                        target.difficulty = currentWordObj.difficulty;
+                    }
+                }
+
+                // 현재 라운드 풀에서 제외
                 currentRoundPool = currentRoundPool.filter(item => item.word !== currentWordObj.word);
             }
 
@@ -269,7 +321,9 @@
 
         function openSettings() {
             const savedUrl = localStorage.getItem('sheetCsvUrl') || DEFAULT_CSV_URL;
+            const savedScriptUrl = localStorage.getItem('sheetScriptUrl') || '';
             document.getElementById('sheetUrlInput').value = savedUrl;
+            document.getElementById('scriptUrlInput').value = savedScriptUrl;
             document.getElementById('settingsModal').classList.remove('hidden');
         }
 
@@ -279,12 +333,14 @@
 
         function saveSettings() {
             const url = document.getElementById('sheetUrlInput').value.trim();
+            const scriptUrl = document.getElementById('scriptUrlInput').value.trim();
             if (url) {
                 localStorage.setItem('sheetCsvUrl', url);
+                localStorage.setItem('sheetScriptUrl', scriptUrl);
                 closeSettings();
                 fetchCSVData(url);
             } else {
-                alert('URL을 입력해주세요.');
+                alert('CSV URL을 입력해주세요.');
             }
         }
 
