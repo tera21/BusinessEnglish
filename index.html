@@ -166,6 +166,34 @@
         async function fetchCSVData(url) {
             setStatus('불러오는 중...', 'text-blue-500');
             try {
+                const cacheBuster = `&t=${new Date().getTime()}`;
+                const fetchUrl = url.includes('?') ? url + cacheBuster : url + '?' + cacheBuster.substring(1);
+
+                const response = await fetch(fetchUrl);
+                if (!response.ok) throw new Error('네트워크 응답 에러');
+
+                const text = await response.text();
+                const data = parseCSV(text);
+
+                if (data && data.length > 0) {
+                    masterOriginalData = data;
+                    currentRound = 1;
+                    currentRoundPool = [...masterOriginalData];
+                    words = createSortedQueue(currentRoundPool);
+                    currentIndex = 0;
+                    isFlipped = false;
+                    document.querySelector('.card-container').classList.remove('flipped');
+                    updateUI();
+                    setStatus('정상 연동됨', 'text-emerald-600');
+                } else {
+                    throw new Error('데이터가 비어있습니다.');
+                }
+            } catch (error) {
+                console.error('Fetch Error:', error);
+                setStatus('연동 오류 (URL 확인)', 'text-red-500');
+            }
+        }
+
         // 구글 시트 실시간 기록 (Apps Script GET 요청 - 모바일/Safari 리다이렉트 누락 방지)
         async function syncWordToSheet(wordObj) {
             const scriptUrl = localStorage.getItem('sheetScriptUrl');
@@ -194,27 +222,6 @@
             } catch (error) {
                 console.error('Sheet Sync Error:', error);
                 setStatus('시트 기록 실패', 'text-red-500');
-            }
-        }
-
-        // 구글 시트 실시간 기록 (Apps Script POST 요청)
-        async function syncWordToSheet(wordObj) {
-            const scriptUrl = localStorage.getItem('sheetScriptUrl');
-            if (!scriptUrl) return; // Apps Script URL이 없으면 전송 생략
-
-            try {
-                await fetch(scriptUrl, {
-                    method: 'POST',
-                    mode: 'no-cors', // 모바일 Safari 등 CORS 차단 우회
-                    headers: { 'Content-Type': 'text/plain' },
-                    body: JSON.stringify({
-                        word: wordObj.word,
-                        difficulty: wordObj.difficulty,
-                        correctCount: wordObj.correctCount
-                    })
-                });
-            } catch (error) {
-                console.error('Sheet Sync Error:', error);
             }
         }
 
