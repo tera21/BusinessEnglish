@@ -166,34 +166,34 @@
         async function fetchCSVData(url) {
             setStatus('불러오는 중...', 'text-blue-500');
             try {
-                const cacheBuster = `&t=${new Date().getTime()}`;
-                const fetchUrl = url.includes('?') ? url + cacheBuster : url + '?' + cacheBuster.substring(1);
+        // 구글 시트 실시간 기록 (Apps Script GET 요청 - 모바일/Safari 리다이렉트 누락 방지)
+        async function syncWordToSheet(wordObj) {
+            const scriptUrl = localStorage.getItem('sheetScriptUrl');
+            if (!scriptUrl) {
+                setStatus('Script URL 미설정 (기록 안 됨)', 'text-amber-600');
+                return;
+            }
 
-                const response = await fetch(fetchUrl);
-                if (!response.ok) throw new Error('네트워크 응답 에러');
-                
-                const text = await response.text();
-                const data = parseCSV(text);
+            setStatus(`시트 기록 중... (${wordObj.word})`, 'text-blue-500');
+            try {
+                const params = new URLSearchParams({
+                    word: wordObj.word,
+                    difficulty: wordObj.difficulty,
+                    correctCount: wordObj.correctCount,
+                    t: new Date().getTime()
+                });
+                const separator = scriptUrl.includes('?') ? '&' : '?';
+                const requestUrl = `${scriptUrl}${separator}${params.toString()}`;
 
-                if (data && data.length > 0) {
-                    masterOriginalData = data;
-                    currentRound = 1;
-                    currentRoundPool = [...masterOriginalData];
-                    words = createSortedQueue(currentRoundPool);
-                    currentIndex = 0;
-                    isFlipped = false;
-                    document.querySelector('.card-container').classList.remove('flipped');
-                    updateUI();
-                    setStatus('정상 연동됨', 'text-emerald-600');
-                } else {
-                    setStatus('출제할 단어 없음 (모두 Difficulty 0)', 'text-amber-600');
-                    document.getElementById('progressText').innerText = '0 / 0';
-                    document.getElementById('meaningText').innerText = '완료!';
-                    document.getElementById('wordText').innerText = 'Great Job!';
-                }
+                await fetch(requestUrl, {
+                    method: 'GET',
+                    mode: 'no-cors',
+                    cache: 'no-store'
+                });
+                setStatus(`기록 완료 (${wordObj.word}: ${wordObj.correctCount}회)`, 'text-emerald-600');
             } catch (error) {
-                console.error('Fetch Error:', error);
-                setStatus('연동 오류', 'text-red-500');
+                console.error('Sheet Sync Error:', error);
+                setStatus('시트 기록 실패', 'text-red-500');
             }
         }
 
